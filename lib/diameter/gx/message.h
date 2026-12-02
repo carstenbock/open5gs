@@ -37,6 +37,7 @@ extern "C" {
 #define OGS_DIAM_GX_AVP_CODE_SUPPORTED_FEATURES             (628)
 #define OGS_DIAM_GX_AVP_CODE_CHARGING_RULE_INSTALL          (1001)
 #define OGS_DIAM_GX_AVP_CODE_CHARGING_RULE_REMOVE           (1002)
+#define OGS_DIAM_GX_AVP_CODE_SESSION_RELEASE_CAUSE          (1045)
 #define OGS_DIAM_GX_AVP_CODE_CHARGING_RULE_DEFINITION       (1003)
 #define OGS_DIAM_GX_AVP_CODE_CHARGING_RULE_NAME             (1005)
 #define OGS_DIAM_GX_AVP_CODE_FLOW_INFORMATION               (1058)
@@ -167,6 +168,10 @@ typedef struct ogs_diam_gx_message_s {
 /* TS 29.212 5.3.38 Rule-Failure-Code */
 #define OGS_DIAM_GX_RULE_FAILURE_CODE_RESOURCE_ALLOCATION_FAILURE   10
     uint32_t            cc_request_type;
+
+    /* RAR: the PCRF asks for the termination of the IP-CAN session
+     * (Session-Release-Cause present, TS 29.212 4.5.9.6) */
+    bool                session_release;
 
     ogs_session_data_t  session_data;
 } ogs_diam_gx_message_t;

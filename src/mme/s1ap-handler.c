@@ -1411,6 +1411,25 @@ void s1ap_handle_initial_context_setup_failure(
          */
         CLEAR_SERVICE_INDICATOR(mme_ue);
         CLEAR_MME_UE_ALL_TIMERS(mme_ue);
+
+        /*
+         * helm KI-379: a TAU that needed an Update Location is accepted
+         * with an Initial Context Setup, and the EMM state machine waits
+         * for its outcome in emm_state_initial_context_setup. That state
+         * knows no TAU request, no Service Request and no paging timer, so
+         * after a failure every later TAU request of the UE was dropped as
+         * "Unknown message" until the UE sent an Attach Request (seen for
+         * 27 minutes). The UE is still registered: wait for its next
+         * request in the registered state. An attach that fails here stays
+         * as it was (the UE repeats the Attach Request, which that state
+         * handles).
+         */
+        if (OGS_FSM_CHECK(&mme_ue->sm, emm_state_initial_context_setup) &&
+            mme_ue->nas_eps.type == MME_EPS_TYPE_TAU_REQUEST) {
+            ogs_warn("[%s] Initial Context Setup of a TAU failed: "
+                    "back to REGISTERED", mme_ue->imsi_bcd);
+            OGS_FSM_TRAN(&mme_ue->sm, &emm_state_registered);
+        }
     }
 
     enb_ue->relcause.group = S1AP_Cause_PR_nas;

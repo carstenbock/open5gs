@@ -345,6 +345,33 @@ void mme_s6a_handle_clr(mme_ue_t *mme_ue, ogs_diam_s6a_message_t *s6a_message)
         return;
     }
 
+    /*
+     * helm KI-378: the MME is already detaching this UE itself (its last
+     * PDN connection was released with "reactivation requested", e.g. by
+     * the PGW after the HSS's Gx session release that precedes this CLR).
+     * A second Detach Request or a second paging would follow; the running
+     * detach becomes the HSS's instead. While it still waits for the paged
+     * UE, the detach type follows the CLR.
+     */
+    if (clr_message->cancellation_type ==
+            OGS_DIAM_S6A_CT_SUBSCRIPTION_WITHDRAWAL &&
+        (mme_ue->paging.detach_pending ||
+         (mme_ue->t3422.timer && mme_ue->t3422.timer->running))) {
+        ogs_info("[%s] CLR while a detach is %s: no second detach",
+                mme_ue->imsi_bcd, mme_ue->paging.detach_pending ?
+                    "waiting for paging" : "running");
+        mme_ue->detach_type = MME_DETACH_TYPE_HSS_EXPLICIT;
+        mme_ue->subscription_withdrawn = true;
+        if (mme_ue->paging.detach_pending) {
+            memset(&mme_ue->nas_eps.detach, 0, sizeof(ogs_nas_detach_type_t));
+            mme_ue->nas_eps.detach.value = (clr_message->clr_flags &
+                    OGS_DIAM_S6A_CLR_FLAGS_REATTACH_REQUIRED) ?
+                OGS_NAS_DETACH_TYPE_TO_UE_RE_ATTACH_REQUIRED :
+                OGS_NAS_DETACH_TYPE_TO_UE_RE_ATTACH_NOT_REQUIRED;
+        }
+        return;
+    }
+
     /* Set EPS Detach */
     memset(&mme_ue->nas_eps.detach, 0, sizeof(ogs_nas_detach_type_t));
 
@@ -391,6 +418,7 @@ void mme_s6a_handle_clr(mme_ue_t *mme_ue, ogs_diam_s6a_message_t *s6a_message)
             ogs_assert(r != OGS_ERROR);
         } else {
             MME_CLEAR_PAGING_INFO(mme_ue);
+            mme_ue->paging.detach_pending = false;
             r = nas_eps_send_detach_request(mme_ue);
             ogs_expect(r == OGS_OK);
             ogs_assert(r != OGS_ERROR);

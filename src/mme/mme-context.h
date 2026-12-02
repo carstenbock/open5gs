@@ -944,9 +944,12 @@ struct mme_ue_s {
         ogs_debug("[%s] Store Paging Info", mme_ue->imsi_bcd); \
         (__mME)->paging.type = __tYPE; \
         (__mME)->paging.data = OGS_UINT_TO_POINTER(__dATA); \
+        if ((__tYPE) == MME_PAGING_TYPE_DETACH_TO_UE) \
+            (__mME)->paging.detach_pending = true; \
     } while(0)
 
-#define MME_PAGING_ONGOING(__mME) ((__mME) && ((__mME)->paging.type))
+#define MME_PAGING_ONGOING(__mME) \
+    ((__mME) && ((__mME)->paging.type || (__mME)->paging.detach_pending))
 
 #define MME_PAGING_TYPE_DOWNLINK_DATA_NOTIFICATION 1
 #define MME_PAGING_TYPE_CREATE_BEARER 2
@@ -958,6 +961,17 @@ struct mme_ue_s {
         int type;
         void *data;
         bool failed;
+        /*
+         * helm KI-378: a Detach Request waits for the paged UE. There is
+         * one `type` per UE, and a Downlink Data Notification or a bearer
+         * request that arrived before the UE's Service Request replaced
+         * the stored detach (MME_STORE_PAGING_INFO) or cleared it
+         * (MME_CLEAR_PAGING_INFO, once the S1 connection existed), so the
+         * UE was never detached. This flag survives both; it is cleared
+         * when the Detach Request is sent, the paging fails or the UE
+         * attaches anew.
+         */
+        bool detach_pending;
         uint8_t esm_cause; /* NAS ESM cause carried across paging to the
                             * deferred (post-paging) deactivation/detach */
     } paging;

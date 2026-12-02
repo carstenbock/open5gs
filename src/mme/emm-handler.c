@@ -103,6 +103,7 @@ int emm_handle_attach_request(enb_ue_t *enb_ue, mme_ue_t *mme_ue,
                 mme_ue->imsi_bcd, mme_ue->paging.type);
         CLEAR_MME_UE_TIMER(mme_ue->t3413);
         MME_CLEAR_PAGING_INFO(mme_ue);
+        mme_ue->paging.detach_pending = false;
     }
 
     ogs_assert(esm_message_container);

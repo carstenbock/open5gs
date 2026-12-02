@@ -24,6 +24,7 @@
 #include "fd-path.h"
 #include "gx-handler.h"
 #include "binding.h"
+#include "local-path.h"
 
 /* Returns ER_DIAMETER_SUCCESS on success, Diameter error code on failue. */
 uint32_t smf_gx_handle_cca_initial_request(
@@ -378,6 +379,27 @@ void smf_gx_handle_re_auth_request(
         smf_sess_t *sess, ogs_diam_gx_message_t *gx_message)
 {
     int i;
+
+    if (gx_message->session_release) {
+        /*
+         * helm KI-380, TS 29.212 4.5.9.6: the PCRF terminates the IP-CAN
+         * session. An EPC session is released like in the shutdown drain,
+         * with a Delete Bearer Request for the default bearer and cause
+         * "reactivation requested": the PCRF (HSS) sends this for a
+         * deregistration, after which the UE is to come back; a UE whose
+         * subscription is gone is refused when it does. The CCR-T follows
+         * from the normal release.
+         */
+        smf_ue_t *smf_ue = smf_ue_find_by_id(sess->smf_ue_id);
+
+        ogs_info("[%s:%s] Gx RAR with Session-Release-Cause: "
+                "releasing the session",
+                smf_ue ? smf_ue->imsi_bcd : "?",
+                sess->session.name ? sess->session.name : "?");
+        smf_trigger_session_release(
+                sess, NULL, OGS_PFCP_DELETE_TRIGGER_SMF_INITIATED);
+        return;
+    }
 
     sess->policy.num_of_pcc_rule = gx_message->session_data.num_of_pcc_rule;
     for (i = 0; i < gx_message->session_data.num_of_pcc_rule; i++)

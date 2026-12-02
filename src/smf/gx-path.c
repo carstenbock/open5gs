@@ -1492,6 +1492,12 @@ static int smf_gx_rar_cb( struct msg **msg, struct avp *avp,
             break;
         case OGS_DIAM_GX_AVP_CODE_RE_AUTH_REQUEST_TYPE:
             break;
+        case OGS_DIAM_GX_AVP_CODE_SESSION_RELEASE_CAUSE:
+            /* helm KI-380: PCRF-initiated IP-CAN session termination
+             * (TS 29.212 4.5.9.6). The RAR is answered first; the session
+             * is released from the state machine and ends with a CCR-T. */
+            gx_message->session_release = true;
+            break;
         case OGS_DIAM_GX_AVP_CODE_CHARGING_RULE_INSTALL:
             ret = fd_msg_browse(avp, MSG_BRW_FIRST_CHILD, &avpch1, NULL);
             ogs_assert(ret == 0);

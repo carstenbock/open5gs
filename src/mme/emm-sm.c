@@ -394,6 +394,26 @@ static void common_register_state(ogs_fsm_t *s, mme_event_t *e,
                 break;
             }
 
+            if (!SESSION_CONTEXT_IS_AVAILABLE(mme_ue) &&
+                mme_ue->paging.detach_pending) {
+                /*
+                 * helm KI-378: the UE was paged for a detach after its last
+                 * PDN connection had been released (PGW with "reactivation
+                 * requested", e.g. after the HSS's Gx session release). No
+                 * Initial Context Setup can follow without a bearer, so the
+                 * Detach Request that waited for the paging is sent on this
+                 * NAS connection (TS 24.301 5.6.1.6 e: the UE aborts the
+                 * service request and proceeds with the detach). Before,
+                 * the UE got Service Reject #9 and attached again only
+                 * after the eNB had reset the connection, 5 s later.
+                 */
+                ogs_info("[%s] Service request answers the paging "
+                        "for a detach: Detach Request", mme_ue->imsi_bcd);
+                CLEAR_MME_UE_TIMER(mme_ue->t3413);
+                mme_send_after_paging(mme_ue, false);
+                break;
+            }
+
             if (!SESSION_CONTEXT_IS_AVAILABLE(mme_ue)) {
                 ogs_error("No Session Context : IMSI[%s]", mme_ue->imsi_bcd);
                 r = nas_eps_send_service_reject(enb_ue, mme_ue,

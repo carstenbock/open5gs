@@ -1753,6 +1753,19 @@ void mme_s11_handle_delete_bearer_request(
             }
             MME_SESS_CLEAR(sess);
 
+            /*
+             * helm KI-378: a detach is already on its way (the HSS's CLR
+             * came before this Delete Bearer Request, or an earlier PDN
+             * connection started it). Its type and its paging stay.
+             */
+            if (mme_ue->paging.detach_pending ||
+                (mme_ue->t3422.timer && mme_ue->t3422.timer->running)) {
+                ogs_info("[%s] Detach already %s: not started again",
+                        mme_ue->imsi_bcd, mme_ue->paging.detach_pending ?
+                            "waiting for paging" : "running");
+                return;
+            }
+
             memset(&mme_ue->nas_eps.detach, 0, sizeof(ogs_nas_detach_type_t));
             mme_ue->nas_eps.detach.value =
                 OGS_NAS_DETACH_TYPE_TO_UE_RE_ATTACH_REQUIRED;
@@ -1767,6 +1780,7 @@ void mme_s11_handle_delete_bearer_request(
                 ogs_assert(r != OGS_ERROR);
             } else {
                 MME_CLEAR_PAGING_INFO(mme_ue);
+                mme_ue->paging.detach_pending = false;
                 r = nas_eps_send_detach_request(mme_ue);
                 ogs_expect(r == OGS_OK);
                 ogs_assert(r != OGS_ERROR);

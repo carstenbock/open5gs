@@ -231,6 +231,7 @@ void mme_send_deferred_hss_detach(mme_ue_t *mme_ue)
     }
 
     MME_CLEAR_PAGING_INFO(mme_ue);
+    mme_ue->paging.detach_pending = false;
     r = nas_eps_send_detach_request(mme_ue);
     ogs_expect(r == OGS_OK);
     ogs_assert(r != OGS_ERROR);
@@ -294,6 +295,35 @@ void mme_send_release_access_bearer_or_ue_context_release(enb_ue_t *enb_ue)
                 S1AP_UE_CTX_REL_S1_CONTEXT_REMOVE, 0);
         ogs_expect(r == OGS_OK);
         ogs_assert(r != OGS_ERROR);
+    }
+}
+
+/* The paged UE has answered: send the Detach Request that waited for it */
+static void send_paged_detach(mme_ue_t *mme_ue)
+{
+    int r;
+
+    if (mme_ue->hss_detach_deferred) {
+        /* Paged for a subscription withdrawal while the UE had an
+         * emergency PDN connection (TS 24.301 5.5.2.3.1) */
+        if (mme_ue_has_emergency_sess(mme_ue))
+            mme_send_release_non_emergency_sessions(mme_ue);
+        else
+            mme_send_deferred_hss_detach(mme_ue);
+        return;
+    }
+
+    r = nas_eps_send_detach_request(mme_ue);
+    ogs_expect(r == OGS_OK);
+    ogs_assert(r != OGS_ERROR);
+    if (MME_CURRENT_P_TMSI_IS_AVAILABLE(mme_ue)) {
+        ogs_assert(OGS_OK == sgsap_send_detach_indication(mme_ue));
+    } else {
+        enb_ue_t *enb_ue = enb_ue_find_by_id(mme_ue->enb_ue_id);
+        if (enb_ue)
+            mme_send_delete_session_or_detach(enb_ue, mme_ue);
+        else
+            ogs_error("ENB-S1 Context has already been removed");
     }
 }
 
@@ -430,30 +460,10 @@ void mme_send_after_paging(mme_ue_t *mme_ue, bool failed)
         }
         break;
     case MME_PAGING_TYPE_DETACH_TO_UE:
-        if (failed == true) {
-            /* Nothing */
-            ogs_warn("MME-initiated Detach cannot be invoked");
-        } else if (mme_ue->hss_detach_deferred) {
-            /* Paged for a subscription withdrawal while the UE had an
-             * emergency PDN connection (TS 24.301 5.5.2.3.1) */
-            if (mme_ue_has_emergency_sess(mme_ue))
-                mme_send_release_non_emergency_sessions(mme_ue);
-            else
-                mme_send_deferred_hss_detach(mme_ue);
-        } else {
-            r = nas_eps_send_detach_request(mme_ue);
-            ogs_expect(r == OGS_OK);
-            ogs_assert(r != OGS_ERROR);
-            if (MME_CURRENT_P_TMSI_IS_AVAILABLE(mme_ue)) {
-                ogs_assert(OGS_OK == sgsap_send_detach_indication(mme_ue));
-            } else {
-                enb_ue_t *enb_ue = enb_ue_find_by_id(mme_ue->enb_ue_id);
-                if (enb_ue)
-                    mme_send_delete_session_or_detach(enb_ue, mme_ue);
-                else
-                    ogs_error("ENB-S1 Context has already been removed");
-            }
-        }
+        /* Sent below: the detach can also be pending behind another type */
+        break;
+    case 0:
+        /* Only the detach is pending (helm KI-378) */
         break;
     default:
         ogs_fatal("Invalid Paging Type[%d]", mme_ue->paging.type);
@@ -461,6 +471,19 @@ void mme_send_after_paging(mme_ue_t *mme_ue, bool failed)
     }
 
 cleanup:
+    if (mme_ue->paging.detach_pending) {
+        mme_ue->paging.detach_pending = false;
+        if (failed == true) {
+            /* Nothing */
+            ogs_warn("MME-initiated Detach cannot be invoked");
+        } else {
+            if (mme_ue->paging.type != MME_PAGING_TYPE_DETACH_TO_UE)
+                ogs_info("[%s] Detach kept behind paging type %d",
+                        mme_ue->imsi_bcd, mme_ue->paging.type);
+            send_paged_detach(mme_ue);
+        }
+    }
+
     CLEAR_SERVICE_INDICATOR(mme_ue);
     MME_CLEAR_PAGING_INFO(mme_ue);
     /* the above will clear the failure flag, restore it if we failed */
