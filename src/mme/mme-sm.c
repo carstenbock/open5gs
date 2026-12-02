@@ -964,6 +964,12 @@ cleanup:
                 xact, mme_ue,
                 &gtp_message.delete_indirect_data_forwarding_tunnel_response);
             break;
+        case OGS_GTP2_DELETE_BEARER_FAILURE_INDICATION_TYPE:
+            if (!gtp_message.h.teid_presence) ogs_error("No TEID");
+            mme_s11_handle_delete_bearer_failure_indication(
+                xact, mme_ue,
+                &gtp_message.delete_bearer_failure_indication);
+            break;
         case OGS_GTP2_BEARER_RESOURCE_FAILURE_INDICATION_TYPE:
             if (!gtp_message.h.teid_presence) ogs_error("No TEID");
             mme_s11_handle_bearer_resource_failure_indication(

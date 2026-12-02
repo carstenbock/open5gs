@@ -144,6 +144,7 @@ static void timeout(ogs_gtp_xact_t *xact, void *data)
         ogs_assert(mme_ue);
         break;
     case OGS_GTP2_BEARER_RESOURCE_COMMAND_TYPE:
+    case OGS_GTP2_DELETE_BEARER_COMMAND_TYPE:
         bearer_id = OGS_POINTER_TO_UINT(data);
         ogs_assert(bearer_id >= OGS_MIN_POOL_ID &&
                 bearer_id <= OGS_MAX_POOL_ID);
@@ -204,6 +205,12 @@ static void timeout(ogs_gtp_xact_t *xact, void *data)
         break;
     case OGS_GTP2_BEARER_RESOURCE_COMMAND_TYPE:
         /* Nothing to do */
+        break;
+    case OGS_GTP2_DELETE_BEARER_COMMAND_TYPE:
+        /* No answer from the SGW: the bearer stays, as before KI-371 */
+        ogs_warn("[%s] No answer to Delete Bearer Command EBI[%d]",
+                mme_ue->imsi_bcd, bearer->ebi);
+        bearer->mme_initiated_deactivation = false;
         break;
     default:
         if (enb_ue)
@@ -880,6 +887,81 @@ int mme_gtp_send_delete_indirect_data_forwarding_tunnel_request(
     ogs_expect(rv == OGS_OK);
 
     return rv;
+}
+
+/*
+ * KI-371, TS 23.401 5.4.4.2 MME Initiated Dedicated Bearer Deactivation,
+ * triggered as TS 23.401 5.3.5 asks after an S1 release that does not
+ * preserve the GBR bearers (radio connection with UE lost, S1 signalling
+ * connection lost, eNodeB failure): a Delete Bearer Command for every
+ * dedicated GBR bearer of the UE. The PGW reports the lost PCC rule to the
+ * PCRF and answers with a Delete Bearer Request.
+ *
+ * SPEC-DEVIATION: TS 23.401 5.3.5 -- the MME may defer the deactivation for
+ * a few seconds to let the UE re-establish the radio connection; this is
+ * not implemented, the command is sent at once.
+ */
+void mme_gtp_send_delete_bearer_command_for_gbr(mme_ue_t *mme_ue)
+{
+    int rv;
+    ogs_gtp2_header_t h;
+    ogs_pkbuf_t *pkbuf = NULL;
+    ogs_gtp_xact_t *xact = NULL;
+
+    sgw_ue_t *sgw_ue = NULL;
+    mme_sess_t *sess = NULL;
+    mme_bearer_t *bearer = NULL;
+
+    ogs_assert(mme_ue);
+    sgw_ue = sgw_ue_find_by_id(mme_ue->sgw_ue_id);
+    if (!sgw_ue || !sgw_ue->gnode) {
+        ogs_warn("[%s] No SGW for the GBR bearer deactivation",
+                mme_ue->imsi_bcd);
+        return;
+    }
+
+    ogs_list_for_each(&mme_ue->sess_list, sess) {
+        mme_bearer_t *default_bearer = mme_default_bearer_in_sess(sess);
+
+        ogs_list_for_each(&sess->bearer_list, bearer) {
+            if (bearer == default_bearer)
+                continue;
+            /* A GBR bearer has bit rates (TS 29.274 8.15), a non-GBR none */
+            if (!bearer->qos.gbr.downlink && !bearer->qos.gbr.uplink &&
+                !bearer->qos.mbr.downlink && !bearer->qos.mbr.uplink)
+                continue;
+            if (bearer->mme_initiated_deactivation)
+                continue;
+
+            ogs_info("[%s] Delete Bearer Command for GBR bearer EBI[%d]",
+                    mme_ue->imsi_bcd, bearer->ebi);
+
+            memset(&h, 0, sizeof(ogs_gtp2_header_t));
+            h.type = OGS_GTP2_DELETE_BEARER_COMMAND_TYPE;
+            h.teid = sgw_ue->sgw_s11_teid;
+
+            pkbuf = mme_s11_build_delete_bearer_command(h.type, bearer);
+            if (!pkbuf) {
+                ogs_error("mme_s11_build_delete_bearer_command() failed");
+                continue;
+            }
+
+            xact = ogs_gtp_xact_local_create(
+                    sgw_ue->gnode, &h, pkbuf, timeout,
+                    OGS_UINT_TO_POINTER(bearer->id));
+            if (!xact) {
+                ogs_error("ogs_gtp_xact_local_create() failed");
+                continue;
+            }
+            xact->xid |= OGS_GTP_CMD_XACT_ID;
+            xact->local_teid = mme_ue->gn.mme_gn_teid;
+
+            rv = ogs_gtp_xact_commit(xact);
+            ogs_expect(rv == OGS_OK);
+            if (rv == OGS_OK)
+                bearer->mme_initiated_deactivation = true;
+        }
+    }
 }
 
 int mme_gtp_send_bearer_resource_command(

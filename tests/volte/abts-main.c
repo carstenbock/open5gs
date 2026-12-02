@@ -25,6 +25,7 @@ abts_suite *test_bearer(abts_suite *suite);
 abts_suite *test_session(abts_suite *suite);
 abts_suite *test_simple(abts_suite *suite);
 abts_suite *test_rx(abts_suite *suite);
+abts_suite *test_gbr_release(abts_suite *suite);
 abts_suite *test_video(abts_suite *suite);
 abts_suite *test_cx(abts_suite *suite);
 abts_suite *test_pcc(abts_suite *suite);
@@ -36,6 +37,7 @@ const struct testlist {
     {test_session},
     {test_simple},
     {test_rx},
+    {test_gbr_release},
     {test_video},
     {test_cx},
     {test_pcc},

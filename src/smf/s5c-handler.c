@@ -1394,6 +1394,73 @@ static int reconfigure_packet_filter(smf_pf_t *pf, ogs_gtp2_tft_t *tft, int i)
     return j;
 }
 
+/*
+ * KI-371, TS 23.401 5.4.4.2 step 3: the MME deactivates a dedicated bearer,
+ * e.g. the GBR bearer of a call after the radio connection was lost
+ * (TS 23.401 5.3.5). The PCRF is told first (TS 29.212 4.5.6: the PCC rule
+ * of a terminated bearer is reported with PCC-Rule-Status INACTIVE and
+ * Rule-Failure-Code RESOURCE_ALLOCATION_FAILURE), so that the AF can release
+ * the call; then the bearer is deactivated as in the PGW-initiated
+ * procedure, with the Delete Bearer Request on the command's transaction.
+ */
+void smf_s5c_handle_delete_bearer_command(
+        smf_sess_t *sess, ogs_gtp_xact_t *xact,
+        ogs_gtp2_delete_bearer_command_t *cmd,
+        ogs_gtp2_sender_f_teid_t *sender_f_teid)
+{
+    uint8_t cause_value = 0;
+    smf_bearer_t *bearer = NULL;
+
+    ogs_assert(xact);
+    ogs_assert(cmd);
+    ogs_assert(sender_f_teid);
+
+    ogs_info("Delete Bearer Command");
+
+    cause_value = OGS_GTP2_CAUSE_REQUEST_ACCEPTED;
+
+    if (!sess) {
+        ogs_error("No Context");
+        cause_value = OGS_GTP2_CAUSE_CONTEXT_NOT_FOUND;
+    } else if (cmd->bearer_contexts.presence == 0 ||
+               cmd->bearer_contexts.eps_bearer_id.presence == 0) {
+        ogs_error("No EPS Bearer ID");
+        cause_value = OGS_GTP2_CAUSE_MANDATORY_IE_MISSING;
+    } else {
+        bearer = smf_bearer_find_by_ebi(
+                sess, cmd->bearer_contexts.eps_bearer_id.u8);
+        if (!bearer) {
+            ogs_error("No Context for EPS Bearer ID[%d]",
+                    cmd->bearer_contexts.eps_bearer_id.u8);
+            cause_value = OGS_GTP2_CAUSE_CONTEXT_NOT_FOUND;
+        } else if (bearer == smf_default_bearer_in_sess(sess)) {
+            /* TS 29.274 7.2.17.1: the command names dedicated bearers */
+            ogs_error("Delete Bearer Command for the default bearer [%d]",
+                    bearer->ebi);
+            cause_value = OGS_GTP2_CAUSE_REQUEST_REJECTED_REASON_NOT_SPECIFIED;
+        }
+    }
+
+    if (cause_value != OGS_GTP2_CAUSE_REQUEST_ACCEPTED) {
+        ogs_gtp2_send_error_message(
+                xact, get_sender_f_teid(sess, sender_f_teid),
+                OGS_GTP2_DELETE_BEARER_FAILURE_INDICATION_TYPE, cause_value);
+        return;
+    }
+
+    ogs_info("    EBI[%d] SGW_S5C_TEID[0x%x] SMF_N4_TEID[0x%x]",
+            bearer->ebi, sess->sgw_s5c_teid, sess->smf_n4_teid);
+
+    smf_bearer_report_rule_failure(bearer, OGS_DIAM_GX_PCC_RULE_STATUS_INACTIVE);
+
+    ogs_assert(OGS_OK ==
+        smf_epc_pfcp_send_one_bearer_modification_request(
+            bearer, xact->id,
+            OGS_PFCP_MODIFY_DL_ONLY|OGS_PFCP_MODIFY_DEACTIVATE,
+            OGS_NAS_PROCEDURE_TRANSACTION_IDENTITY_UNASSIGNED,
+            OGS_GTP2_CAUSE_UNDEFINED_VALUE));
+}
+
 void smf_s5c_handle_bearer_resource_command(
         smf_sess_t *sess, ogs_gtp_xact_t *xact,
         ogs_gtp2_bearer_resource_command_t *cmd,

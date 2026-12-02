@@ -2001,6 +2001,100 @@ void sgwc_s11_handle_delete_indirect_data_forwarding_tunnel_request(
     }
 }
 
+/*
+ * KI-371, TS 23.401 5.4.4.2 step 2: the MME deactivates a dedicated bearer
+ * (e.g. a GBR bearer after the radio connection was lost). The Delete Bearer
+ * Command (TS 29.274 7.2.17.1) is forwarded to the PGW; its Delete Bearer
+ * Request comes back on the associated transaction, as after a Bearer
+ * Resource Command.
+ */
+void sgwc_s11_handle_delete_bearer_command(
+        sgwc_ue_t *sgwc_ue, ogs_gtp_xact_t *s11_xact,
+        ogs_pkbuf_t *gtpbuf, ogs_gtp2_message_t *message)
+{
+    int rv;
+    ogs_pkbuf_t *pkbuf = NULL;
+    ogs_gtp2_delete_bearer_command_t *cmd = NULL;
+
+    uint8_t cause_value = 0;
+    ogs_gtp_xact_t *s5c_xact = NULL;
+
+    sgwc_sess_t *sess = NULL;
+    sgwc_bearer_t *bearer = NULL;
+
+    ogs_assert(s11_xact);
+    ogs_assert(message);
+    cmd = &message->delete_bearer_command;
+    ogs_assert(cmd);
+
+    ogs_info("Delete Bearer Command");
+
+    cause_value = OGS_GTP2_CAUSE_REQUEST_ACCEPTED;
+
+    if (!sgwc_ue) {
+        ogs_error("No Context");
+        cause_value = OGS_GTP2_CAUSE_CONTEXT_NOT_FOUND;
+    } else if (cmd->bearer_contexts.presence == 0 ||
+               cmd->bearer_contexts.eps_bearer_id.presence == 0) {
+        ogs_error("No EPS Bearer ID");
+        cause_value = OGS_GTP2_CAUSE_MANDATORY_IE_MISSING;
+    } else {
+        bearer = sgwc_bearer_find_by_ue_ebi(
+                sgwc_ue, cmd->bearer_contexts.eps_bearer_id.u8);
+        if (!bearer) {
+            ogs_error("No Context for EPS Bearer ID[%d]",
+                    cmd->bearer_contexts.eps_bearer_id.u8);
+            cause_value = OGS_GTP2_CAUSE_CONTEXT_NOT_FOUND;
+        }
+    }
+
+    if (cause_value == OGS_GTP2_CAUSE_REQUEST_ACCEPTED) {
+        sess = sgwc_sess_find_by_id(bearer->sess_id);
+        ogs_assert(sess);
+        if (!sess->gnode) {
+            ogs_error("No PGW GTP-C peer; rejecting Delete Bearer Command "
+                    "[IMSI:%s]", sgwc_ue->imsi_bcd);
+            cause_value = OGS_GTP2_CAUSE_CONTEXT_NOT_FOUND;
+        }
+    }
+
+    if (cause_value != OGS_GTP2_CAUSE_REQUEST_ACCEPTED) {
+        ogs_gtp_send_error_message(
+                s11_xact, sgwc_ue ? sgwc_ue->mme_s11_teid : 0,
+                OGS_GTP2_DELETE_BEARER_FAILURE_INDICATION_TYPE, cause_value);
+        return;
+    }
+
+    ogs_info("    EBI[%d]", bearer->ebi);
+    ogs_info("    MME_S11_TEID[%d] SGW_S11_TEID[%d]",
+        sgwc_ue->mme_s11_teid, sgwc_ue->sgw_s11_teid);
+    ogs_info("    SGW_S5C_TEID[0x%x] PGW_S5C_TEID[0x%x]",
+        sess->sgw_s5c_teid, sess->pgw_s5c_teid);
+
+    message->h.type = OGS_GTP2_DELETE_BEARER_COMMAND_TYPE;
+    message->h.teid = sess->pgw_s5c_teid;
+
+    pkbuf = ogs_gtp2_build_msg(message);
+    if (!pkbuf) {
+        ogs_error("ogs_gtp2_build_msg() failed");
+        return;
+    }
+
+    s5c_xact = ogs_gtp_xact_local_create(
+            sess->gnode, &message->h, pkbuf, gtp_bearer_timeout,
+            OGS_UINT_TO_POINTER(bearer->id));
+    if (!s5c_xact) {
+        ogs_error("ogs_gtp_xact_local_create() failed");
+        return;
+    }
+    s5c_xact->local_teid = sess->sgw_s5c_teid;
+
+    ogs_gtp_xact_associate(s11_xact, s5c_xact);
+
+    rv = ogs_gtp_xact_commit(s5c_xact);
+    ogs_expect(rv == OGS_OK);
+}
+
 void sgwc_s11_handle_bearer_resource_command(
         sgwc_ue_t *sgwc_ue, ogs_gtp_xact_t *s11_xact,
         ogs_pkbuf_t *gtpbuf, ogs_gtp2_message_t *message)

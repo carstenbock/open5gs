@@ -1775,6 +1775,27 @@ void mme_s11_handle_delete_bearer_request(
         }
     }
 
+    /*
+     * KI-371, TS 23.401 5.4.4.2 step 4 with 5.4.4.1: the UE is in ECM-IDLE
+     * and the MME itself asked for the deactivation of this dedicated
+     * bearer after the radio connection was lost. Paging a UE that is out
+     * of coverage would only delay the answer (and end in "Unable to page
+     * UE", which leaves the bearer in the PGW); the bearer is deactivated
+     * locally and the UE is told with the EPS bearer context status of its
+     * next TAU or Service Request. The UE has deactivated the GBR bearer
+     * locally as well (TS 24.301 6.4.4.6).
+     */
+    if (ECM_IDLE(mme_ue) && bearer->mme_initiated_deactivation &&
+        req->linked_eps_bearer_id.presence == 0) {
+        ogs_info("[%s] GBR bearer EBI[%d] deactivated without ESM signalling "
+                "(UE in ECM-IDLE)", mme_ue->imsi_bcd, bearer->ebi);
+        ogs_expect(OGS_OK == mme_gtp_send_delete_bearer_response(
+                    bearer, OGS_GTP2_CAUSE_REQUEST_ACCEPTED));
+        mme_bearer_remove(bearer);
+        return;
+    }
+    bearer->mme_initiated_deactivation = false;
+
     if (ECM_IDLE(mme_ue)) {
         MME_STORE_PAGING_INFO(mme_ue,
             MME_PAGING_TYPE_DELETE_BEARER, bearer->id);
@@ -1897,6 +1918,13 @@ void mme_s11_handle_release_access_bearers_response(
     /* enb_ue_unlink() and enb_ue_remove() has already been executed.
      * So, there is no `enb_ue` context */
 
+        /*
+         * KI-371, TS 23.401 5.3.5: the S1 signalling connection to the eNB
+         * is lost, the GBR bearers are not preserved.
+         */
+        if (cause_value == OGS_GTP2_CAUSE_REQUEST_ACCEPTED)
+            mme_gtp_send_delete_bearer_command_for_gbr(mme_ue);
+
     } else if (action == OGS_GTP_RELEASE_S1_CONTEXT_REMOVE_BY_RESET_ALL) {
     /*
      * TS36.413
@@ -1919,6 +1947,10 @@ void mme_s11_handle_release_access_bearers_response(
             enb_ue_deassociate_mme_ue(enb_ue, mme_ue);
             enb_ue_remove(enb_ue);
 
+            /* KI-371: an S1 reset lost the UE's radio bearers */
+            if (cause_value == OGS_GTP2_CAUSE_REQUEST_ACCEPTED)
+                mme_gtp_send_delete_bearer_command_for_gbr(mme_ue);
+
             if (enb && ogs_list_count(&enb->enb_ue_list) == 0) {
                 r = s1ap_send_s1_reset_ack(enb, NULL);
                 ogs_expect(r == OGS_OK);
@@ -1938,6 +1970,10 @@ void mme_s11_handle_release_access_bearers_response(
 
             enb_ue_deassociate_mme_ue(enb_ue, mme_ue);
             enb_ue_remove(enb_ue);
+
+            /* KI-371: an S1 reset lost the UE's radio bearers */
+            if (cause_value == OGS_GTP2_CAUSE_REQUEST_ACCEPTED)
+                mme_gtp_send_delete_bearer_command_for_gbr(mme_ue);
 
             if (enb) {
                 ogs_list_for_each(&enb->enb_ue_list, iter) {
@@ -2395,6 +2431,41 @@ void mme_s11_handle_delete_indirect_data_forwarding_tunnel_response(
         ogs_fatal("Invalid action = %d", action);
         ogs_assert_if_reached();
     }
+}
+
+/*
+ * KI-371: the PGW (or the SGW) refused the Delete Bearer Command
+ * (TS 29.274 7.2.17.2). The bearer stays, as before.
+ */
+void mme_s11_handle_delete_bearer_failure_indication(
+        ogs_gtp_xact_t *xact, mme_ue_t *mme_ue_from_teid,
+        ogs_gtp2_delete_bearer_failure_indication_t *ind)
+{
+    int rv;
+    uint8_t cause_value = OGS_GTP2_CAUSE_UNDEFINED_VALUE;
+    mme_bearer_t *bearer = NULL;
+
+    ogs_assert(ind);
+    ogs_assert(xact);
+    bearer = mme_bearer_find_by_id(OGS_POINTER_TO_UINT(xact->data));
+
+    rv = ogs_gtp_xact_commit(xact);
+    if (rv != OGS_OK) {
+        ogs_error("ogs_gtp_xact_commit() failed");
+        return;
+    }
+
+    if (ind->cause.presence && ind->cause.data)
+        cause_value = ((ogs_gtp2_cause_t *)ind->cause.data)->value;
+
+    if (!bearer) {
+        ogs_error("Bearer Context has already been removed");
+        return;
+    }
+
+    ogs_warn("Delete Bearer Failure Indication: EBI[%d] GTP Cause[%d]",
+            bearer->ebi, cause_value);
+    bearer->mme_initiated_deactivation = false;
 }
 
 void mme_s11_handle_bearer_resource_failure_indication(

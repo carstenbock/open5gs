@@ -1071,6 +1071,57 @@ void sgwc_s5c_handle_delete_bearer_request(
     ogs_expect(rv == OGS_OK);
 }
 
+/*
+ * KI-371: the PGW refused a Delete Bearer Command (TS 29.274 7.2.17.2);
+ * the failure is passed on to the MME on the transaction of its command.
+ */
+void sgwc_s5c_handle_delete_bearer_failure_indication(
+        sgwc_sess_t *sess, ogs_gtp_xact_t *s5c_xact,
+        ogs_pkbuf_t *gtpbuf, ogs_gtp2_message_t *message)
+{
+    int rv;
+    uint8_t cause_value = 0;
+    ogs_gtp_xact_t *s11_xact = NULL;
+    ogs_gtp2_delete_bearer_failure_indication_t *ind = NULL;
+
+    sgwc_ue_t *sgwc_ue = NULL;
+
+    ogs_assert(message);
+    ind = &message->delete_bearer_failure_indication;
+    ogs_assert(ind);
+
+    ogs_info("Delete Bearer Failure Indication");
+
+    ogs_assert(s5c_xact);
+    s11_xact = ogs_gtp_xact_find_by_id(s5c_xact->assoc_xact_id);
+
+    rv = ogs_gtp_xact_commit(s5c_xact);
+    ogs_expect(rv == OGS_OK);
+
+    if (!s11_xact) {
+        ogs_error("No S11 Transaction (assoc_xact_id=%u)",
+                s5c_xact->assoc_xact_id);
+        return;
+    }
+
+    if (sess) {
+        sgwc_ue = sgwc_ue_find_by_id(sess->sgwc_ue_id);
+        ogs_assert(sgwc_ue);
+    } else {
+        ogs_error("No Context in TEID");
+    }
+
+    if (ind->cause.presence && ind->cause.data) {
+        cause_value = ((ogs_gtp2_cause_t *)ind->cause.data)->value;
+    } else {
+        ogs_error("No Cause");
+        cause_value = OGS_GTP2_CAUSE_MANDATORY_IE_MISSING;
+    }
+
+    ogs_gtp_send_error_message(s11_xact, sgwc_ue ? sgwc_ue->mme_s11_teid : 0,
+            OGS_GTP2_DELETE_BEARER_FAILURE_INDICATION_TYPE, cause_value);
+}
+
 void sgwc_s5c_handle_bearer_resource_failure_indication(
         sgwc_sess_t *sess, ogs_gtp_xact_t *s5c_xact,
         ogs_pkbuf_t *gtpbuf, ogs_gtp2_message_t *message)

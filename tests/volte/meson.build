@@ -26,6 +26,7 @@ testapp_volte_sources = files('''
     session-test.c
     simple-test.c
     rx-test.c
+    gbr-release-test.c
     video-test.c
     cx-test.c
     pcc-test.c

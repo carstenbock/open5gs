@@ -919,6 +919,14 @@ struct mme_ue_s {
     /* Outstanding S11 Release Access Bearers transaction, if any */
     ogs_pool_id_t   rab_xact_id;
 
+    /*
+     * KI-371, TS 23.401 5.3.5: the S1 release in progress was requested by
+     * the eNB for a cause that does not preserve the GBR bearers (e.g. radio
+     * connection with UE lost). They are deactivated when the release has
+     * completed (mme_gtp_send_delete_bearer_command_for_gbr()).
+     */
+    bool            gbr_deactivation_pending;
+
     struct {
 #define MME_CLEAR_PAGING_INFO(__mME) \
     do { \
@@ -1197,6 +1205,14 @@ typedef struct mme_sess_s {
     } while(0)
 typedef struct mme_bearer_s {
     ogs_lnode_t     lnode;
+
+    /*
+     * KI-371: the MME asked for the deactivation of this bearer with a
+     * Delete Bearer Command (TS 23.401 5.4.4.2). The Delete Bearer Request
+     * that follows is answered without ESM signalling while the UE is in
+     * ECM-IDLE.
+     */
+    bool            mme_initiated_deactivation;
     ogs_lnode_t     to_modify_node;
 
     ogs_pool_id_t   id;

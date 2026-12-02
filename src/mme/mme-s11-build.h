@@ -44,6 +44,8 @@ ogs_pkbuf_t *mme_s11_build_create_indirect_data_forwarding_tunnel_request(
 
 ogs_pkbuf_t *mme_s11_build_bearer_resource_command(
         uint8_t type, mme_bearer_t *bearer, ogs_nas_eps_message_t *nas_message);
+ogs_pkbuf_t *mme_s11_build_delete_bearer_command(
+        uint8_t type, mme_bearer_t *bearer);
 
 #ifdef __cplusplus
 }

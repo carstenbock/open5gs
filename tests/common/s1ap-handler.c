@@ -132,6 +132,8 @@ void tests1ap_handle_initial_context_setup_request(
         test_ue->enb_ue_s1ap_id = *ENB_UE_S1AP_ID;
 
     ogs_assert(E_RABToBeSetupListCtxtSUReq);
+    test_ue->num_of_e_rab_to_be_setup =
+        OGS_ASN_LIST_COUNT(E_RABToBeSetupListCtxtSUReq);
     for (i = 0; i < OGS_ASN_LIST_COUNT(E_RABToBeSetupListCtxtSUReq); i++) {
         S1AP_E_RABToBeSetupItemCtxtSUReqIEs_t *ie2 = NULL;
         S1AP_E_RABToBeSetupItemCtxtSUReq_t *e_rab = NULL;

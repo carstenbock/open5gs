@@ -1940,6 +1940,31 @@ void s1ap_handle_e_rab_setup_response(
     }
 }
 
+/*
+ * KI-371, TS 23.401 5.3.5: "If the cause of S1 release is because of User
+ * Inactivity, Inter-RAT Redirection, the MME shall preserve the GBR bearers."
+ * A release for CS fallback follows TS 23.272 and is left as it was. For any
+ * other cause, e.g. Radio Connection With UE Lost, the MME deactivates the
+ * GBR bearers after the S1 release.
+ */
+static bool s1_release_preserves_gbr_bearers(S1AP_Cause_t *Cause)
+{
+    ogs_assert(Cause);
+
+    if (Cause->present != S1AP_Cause_PR_radioNetwork)
+        return false;
+
+    switch (Cause->choice.radioNetwork) {
+    case S1AP_CauseRadioNetwork_user_inactivity:
+    case S1AP_CauseRadioNetwork_interrat_redirection:
+    case S1AP_CauseRadioNetwork_cs_fallback_triggered:
+    case S1AP_CauseRadioNetwork_ue_not_available_for_ps_service:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void s1ap_handle_ue_context_release_request(
         mme_enb_t *enb, ogs_s1ap_message_t *message)
 {
@@ -1955,6 +1980,7 @@ void s1ap_handle_ue_context_release_request(
     S1AP_Cause_t *Cause = NULL;
 
     enb_ue_t *enb_ue = NULL;
+    mme_ue_t *mme_ue = NULL;
 
     ogs_assert(enb);
     ogs_assert(enb->sctp.sock);
@@ -2099,6 +2125,12 @@ void s1ap_handle_ue_context_release_request(
 
     enb_ue->relcause.group = Cause->present;
     enb_ue->relcause.cause = (int)Cause->choice.radioNetwork;
+
+    mme_ue = mme_ue_find_by_id(enb_ue->mme_ue_id);
+    if (mme_ue)
+        mme_ue->gbr_deactivation_pending =
+            !s1_release_preserves_gbr_bearers(Cause);
+
     mme_send_release_access_bearer_or_ue_context_release(enb_ue);
 }
 
@@ -2317,6 +2349,12 @@ void s1ap_handle_ue_context_release_action(enb_ue_t *enb_ue)
             ogs_error("No UE(mme-ue) context");
 
         enb_ue_remove(enb_ue);
+
+        /* KI-371: the S1 release is complete, the UE is in ECM-IDLE */
+        if (mme_ue && mme_ue->gbr_deactivation_pending) {
+            mme_ue->gbr_deactivation_pending = false;
+            mme_gtp_send_delete_bearer_command_for_gbr(mme_ue);
+        }
         break;
     case S1AP_UE_CTX_REL_UE_CONTEXT_REMOVE:
         ogs_debug("    Action: UE context remove");

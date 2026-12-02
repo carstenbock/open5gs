@@ -1105,3 +1105,30 @@ ogs_pkbuf_t *mme_s11_build_bearer_resource_command(
     gtp_message.h.type = type;
     return ogs_gtp2_build_msg(&gtp_message);
 }
+
+/*
+ * TS 29.274 7.2.17.1 Delete Bearer Command: one Bearer Context with the EPS
+ * Bearer ID of the dedicated bearer to deactivate. One bearer per command,
+ * as the SGW-C and the PGW-C of this code base handle one EPS Bearer ID per
+ * Delete Bearer Request.
+ */
+ogs_pkbuf_t *mme_s11_build_delete_bearer_command(
+        uint8_t type, mme_bearer_t *bearer)
+{
+    ogs_gtp2_message_t gtp_message;
+    ogs_gtp2_delete_bearer_command_t *cmd = &gtp_message.delete_bearer_command;
+
+    ogs_assert(bearer);
+
+    ogs_debug("Delete Bearer Command");
+    ogs_debug("    EBI[%d]", bearer->ebi);
+
+    memset(&gtp_message, 0, sizeof(ogs_gtp2_message_t));
+
+    cmd->bearer_contexts.presence = 1;
+    cmd->bearer_contexts.eps_bearer_id.presence = 1;
+    cmd->bearer_contexts.eps_bearer_id.u8 = bearer->ebi;
+
+    gtp_message.h.type = type;
+    return ogs_gtp2_build_msg(&gtp_message);
+}

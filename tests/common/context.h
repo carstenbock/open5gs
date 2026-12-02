@@ -411,6 +411,8 @@ typedef struct test_ue_s {
 
     /* EPC: Last received message */
     S1AP_ProcedureCode_t s1ap_procedure_code;
+    /* E-RABs of the last Initial Context Setup Request (KI-371 tests) */
+    int num_of_e_rab_to_be_setup;
     uint8_t emm_message_type;
     ogs_nas_emm_cause_t attach_reject_cause;
     uint8_t esm_message_type;
