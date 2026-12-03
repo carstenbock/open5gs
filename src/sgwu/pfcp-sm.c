@@ -162,6 +162,7 @@ void sgwu_pfcp_state_associated(ogs_fsm_t *s, sgwu_event_t *e)
     case OGS_FSM_ENTRY_SIG:
         ogs_info("PFCP associated %s",
                 ogs_sockaddr_to_string_static(node->addr_list));
+        node->associated_at = ogs_get_monotonic_time();
         ogs_timer_start(node->t_no_heartbeat,
                 ogs_local_conf()->time.message.pfcp.no_heartbeat_duration);
         ogs_assert(OGS_OK ==
@@ -263,6 +264,10 @@ void sgwu_pfcp_state_associated(ogs_fsm_t *s, sgwu_event_t *e)
         case OGS_PFCP_ASSOCIATION_SETUP_REQUEST_TYPE:
             ogs_warn("PFCP[REQ] re-association while associated %s",
                 ogs_sockaddr_to_string_static(node->addr_list));
+            /* A restarted SGW-C on the same address: the state does not
+             * change, so the entry action does not run again (helm KI-385,
+             * as KI-125 in the UPF). */
+            node->associated_at = ogs_get_monotonic_time();
             ogs_pfcp_up_handle_association_setup_request(node, xact,
                     &message->pfcp_association_setup_request);
             OGS_FSM_TRAN(s, sgwu_pfcp_state_associated);
@@ -315,6 +320,29 @@ void sgwu_pfcp_state_associated(ogs_fsm_t *s, sgwu_event_t *e)
         }
         break;
     case SGWU_EVT_SXA_NO_HEARTBEAT:
+        /*
+         * helm KI-385 (the UPF has this as KI-125): a heartbeat sent to the
+         * previous SGW-C instance (a restart on the same address) can time
+         * out shortly after the new instance has associated. Taking that for
+         * a path failure de-associated this SGW-U, which never starts an
+         * association itself and went on answering the SGW-C's heartbeats:
+         * the SGW-C stayed "associated" and every PFCP Session Establishment
+         * was dropped until the SGW-U was restarted. A heartbeat transaction
+         * lives at most time.message.duration, so a timeout within that time
+         * after the (re-)association belongs to a heartbeat sent before it.
+         * The heartbeat timer is only restarted by a Heartbeat Response, so
+         * restart it here: the next heartbeat goes to the new instance and
+         * still detects a real failure.
+         */
+        if (ogs_get_monotonic_time() - node->associated_at <
+                ogs_local_conf()->time.message.duration) {
+            ogs_warn("Ignoring heartbeat timeout from before the "
+                    "(re-)association %s",
+                    ogs_sockaddr_to_string_static(node->addr_list));
+            ogs_timer_start(node->t_no_heartbeat,
+                ogs_local_conf()->time.message.pfcp.no_heartbeat_duration);
+            break;
+        }
         ogs_warn("No Heartbeat from SGW-C %s",
                 ogs_sockaddr_to_string_static(node->addr_list));
         /*
