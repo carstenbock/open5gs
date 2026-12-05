@@ -312,7 +312,15 @@ void mme_state_operational(ogs_fsm_t *s, mme_event_t *e)
          * context. Handing the S1 context over instead would leave A's
          * bearers pointing at a connection that now serves B.
          */
+        /*
+         * A Service Request has no message type: its second octet is
+         * the KSI and the sequence number, and KSI 2 with sequence
+         * number 1 reads 0x41, the code of the ATTACH REQUEST. It names
+         * no identity either, so it must not get here (helm KI-412).
+         */
         if (mme_ue && MME_UE_HAVE_IMSI(mme_ue) &&
+            nas_message.emm.h.security_header_type <
+                OGS_NAS_SECURITY_HEADER_FOR_SERVICE_REQUEST_MESSAGE &&
             nas_message.emm.h.message_type == OGS_NAS_EPS_ATTACH_REQUEST) {
             mme_ue_t *attaching_ue = mme_ue_find_by_message(&nas_message, NULL);
 

@@ -3901,9 +3901,19 @@ void mme_ue_publish_next_guti(mme_ue_t *mme_ue)
 
 void mme_ue_unpublish_next_guti(mme_ue_t *mme_ue)
 {
-    if (MME_NEXT_GUTI_IS_AVAILABLE(mme_ue))
-        ogs_hash_unset_if_owner(self.guti_ue_hash,
-                &mme_ue->next.guti, sizeof(mme_ue->next.guti), mme_ue);
+    if (!MME_NEXT_GUTI_IS_AVAILABLE(mme_ue))
+        return;
+
+    /* The next GUTI is allocated before the Attach Accept and published
+     * only when that message is sent. An attach rejected in between has
+     * nothing to remove; an entry of another context is still reported
+     * (helm KI-412). */
+    if (!ogs_hash_get(self.guti_ue_hash,
+            &mme_ue->next.guti, sizeof(mme_ue->next.guti)))
+        return;
+
+    ogs_hash_unset_if_owner(self.guti_ue_hash,
+            &mme_ue->next.guti, sizeof(mme_ue->next.guti), mme_ue);
 }
 
 void mme_ue_confirm_guti(mme_ue_t *mme_ue)
@@ -4360,6 +4370,12 @@ mme_ue_t *mme_ue_find_by_message(
 
     if (pending_guti)
         *pending_guti = false;
+
+    /* A Service Request has no message type and names no identity; its
+     * KSI and sequence number octet must not be read as one (helm KI-412) */
+    if (message->emm.h.security_header_type >=
+            OGS_NAS_SECURITY_HEADER_FOR_SERVICE_REQUEST_MESSAGE)
+        return NULL;
 
     switch (message->emm.h.message_type) {
     case OGS_NAS_EPS_ATTACH_REQUEST:
