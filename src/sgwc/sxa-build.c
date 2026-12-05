@@ -324,8 +324,12 @@ ogs_pkbuf_t *sgwc_sxa_build_bearer_to_modify_list(
          * test-agent-4 after a tracking area update of a UE whose PDN
          * connection was half released; the abort dropped every session of
          * the SGW-C. A PFCP Session Modification Request without IEs is
-         * valid (TS 29.244 §7.5.4: all IEs are conditional or optional), so
-         * send it and let the procedure finish normally.
+         * valid (TS 29.244 §7.5.4: all IEs are conditional or optional),
+         * but ogs_pfcp_build_msg() cannot encode it and returns NULL, and
+         * the callers assert on that. So this is only the log of the case:
+         * what keeps the SGW-C alive is that a session without bearers no
+         * longer comes up (Delete Bearer timeout in s5c-handler.c) and is
+         * skipped by the callers. tests/attach/idle-test.c test5 covers it.
          */
         ogs_error("PFCP Session Modification without changes: "
                 "sess_id=%d xact=%p flags=0x%llx remove_pdr=%d remove_far=%d "
